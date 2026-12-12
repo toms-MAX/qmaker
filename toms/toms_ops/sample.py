@@ -74,7 +74,7 @@ def build(today: date, seed: int = 7) -> dict[str, list[dict]]:
         })
     by_name = {s["name"]: s for s in students}
     by_name["노이든"]["enrolled"] = today - timedelta(days=8)
-    by_name["양아람"]["enrolled"] = today - timedelta(days=100)
+    by_name["양아람"]["enrolled"] = today - timedelta(days=200)
     by_name["권자람"]["enrolled"] = today - timedelta(days=100)
     by_name["양아람"]["memo"] = "인수 전부터 다닌 학생. 판타지 시리즈를 좋아함"
     students.append({
@@ -156,7 +156,7 @@ def build(today: date, seed: int = 7) -> dict[str, list[dict]]:
     reading[:] = [r for r in reading if not (r["name"] == "손사랑" and r["date"] > cut)]
     for r in sr:                                          # R5 SR 재진단
         if r["name"] == "양아람":
-            r["date"] = today - timedelta(days=95)
+            r["date"] = today - timedelta(days=185)
     mine = rows(reading, "권자람")                        # G1 누적 50권
     reading[:] = [r for r in reading if r["name"] != "권자람"]
     while len(mine) < 51:
@@ -190,6 +190,25 @@ def build(today: date, seed: int = 7) -> dict[str, list[dict]]:
         "date": today - timedelta(days=3), "name": "서가은", "title": "Fly Guy #3", "bl": 1.5, "pct": 80, "words": 400,
     })
 
+    # 홍보: 동의한 가정의 성장 사례, 기쁜 순간(레벨업·칭찬 직후)
+    for name in ("임라온", "권자람", "우소담"):
+        by_name[name]["promo_ok"] = "Y"
+    sr.append({"date": today - timedelta(days=10), "name": "임라온", "ge": round(by_name["임라온"]["level"] + 0.4, 1)})
+    contacts.append({"date": today - timedelta(days=2), "name": "하누리", "kind": "레벨업", "method": "문자",
+                     "note": "2.7 → 3.0 안내", "by": "관리자"})                      # M1 후기 부탁
+    contacts.append({"date": today - timedelta(days=40), "name": "곽도담", "kind": "후기요청", "method": "문자",
+                     "note": "", "by": "관리자"})
+    contacts.append({"date": today - timedelta(days=1), "name": "곽도담", "kind": "칭찬", "method": "문자",
+                     "note": "누적 30권", "by": "관리자"})                            # M1 소개 부탁
+    contacts.append({"date": today - timedelta(days=3), "name": "남보람", "kind": "칭찬", "method": "문자",
+                     "note": "", "by": "관리자"})                                     # 미납 → 부탁하지 않음
+
+    posts = [  # 홍보기록: 이미 올린 글은 120일 동안 다시 고르지 않는다
+        {"date": today - timedelta(days=35), "channel": "블로그", "title": "[신봉동 영어도서관] 영어 체력이 먼저입니다"},
+        {"date": today - timedelta(days=21), "channel": "블로그", "title": "[수지 영어도서관] 매일 20문장, 5번 읽고 1번 녹음하는 이유"},
+        {"date": today - timedelta(days=7), "channel": "블로그", "title": "[홍천초 영어] 스탬프 20개에 담긴 것"},
+    ]
+
     leads.extend([
         {"date": today - timedelta(days=1), "name": "문의하나", "grade": "초2", "phone": "010-0000-0001",
          "source": "네이버 지도", "status": "신규문의"},
@@ -213,5 +232,5 @@ def build(today: date, seed: int = 7) -> dict[str, list[dict]]:
 
     return {
         "students": students, "attendance": attendance, "reading": reading, "sr": sr,
-        "payments": payments, "contacts": contacts, "leads": leads,
+        "payments": payments, "contacts": contacts, "leads": leads, "posts": posts,
     }

@@ -4,6 +4,7 @@
     python -m toms_ops brief                오늘의 브리핑 (관리자용)
     python -m toms_ops weekly               주간 리포트 (원장용)
     python -m toms_ops monthly --month 2026-11   학부모 월간 독서 리포트
+    python -m toms_ops promo                이번 주 홍보 키트 (블로그 초안 3편·기쁜 순간 메시지·문의 경로)
     python -m toms_ops check                데이터 입력 오류만 점검
     python -m toms_ops template             빈 운영시트(.xlsx) 만들기
 """
@@ -16,7 +17,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import metrics, render, sample
+from . import metrics, promo, render, sample
 from .rules import Engine, todays_roster
 from .store import Data, load, load_config, parse_date
 from .workbook import write_workbook
@@ -25,14 +26,15 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="toms_ops", description="탐스 운영 OS")
-    p.add_argument("command", choices=["demo", "brief", "weekly", "monthly", "check", "template", "tasks"])
+    p = argparse.ArgumentParser(prog="toms_ops", description="리딩빌리지 운영 OS")
+    p.add_argument("command", choices=["demo", "brief", "weekly", "monthly", "promo", "check", "template", "tasks"])
     p.add_argument("--data", default=str(ROOT / "data" / "운영시트.xlsx"), help="운영시트(.xlsx) 또는 CSV 폴더")
     p.add_argument("--config", default=str(ROOT / "config"), help="rules.toml이 있는 폴더")
     p.add_argument("--out", default=str(ROOT / "out"), help="결과를 저장할 폴더")
     p.add_argument("--today", help="기준일 (YYYY-MM-DD). 비우면 오늘")
     p.add_argument("--month", help="월간 리포트 대상 월 (YYYY-MM). 비우면 지난달")
     p.add_argument("--comments", help="월간 리포트 코멘트 JSON ({이름: 코멘트})")
+    p.add_argument("--posts", help="홍보 키트에 덮어쓸 블로그 글 JSON ({\"1\": {\"title\": …, \"body\": …}})")
     return p.parse_args()
 
 
@@ -72,7 +74,7 @@ def main() -> int:
         return 2
 
     if args.command == "template":
-        path = write_workbook(out / "탐스_운영시트_템플릿.xlsx")
+        path = write_workbook(out / "리딩빌리지_운영시트_템플릿.xlsx")
         print(f"빈 운영시트를 만들었습니다: {path}")
         return 0
 
@@ -117,8 +119,21 @@ def main() -> int:
         html = render.briefing(data, tasks, todays_roster(data, tasks, today), today, cfg)
         made.append(_write(out, f"브리핑_{today.isoformat()}.html", html))
     if args.command in {"weekly", "demo"}:
-        html = render.weekly_report(metrics.weekly(data, today, cfg), tasks, _churn_rank(engine, data), today, cfg)
+        html = render.weekly_report(
+            metrics.weekly(data, today, cfg), tasks, _churn_rank(engine, data), today, cfg,
+            promo.lead_sources(data, today) if "promo" in cfg else None,
+        )
         made.append(_write(out, f"주간리포트_{today.isoformat()}.html", html))
+    if args.command in {"promo", "demo"} and "promo" in cfg:
+        overrides = json.loads(Path(args.posts).read_text(encoding="utf-8")) if args.posts else {}
+        k = promo.kit(data, today, cfg, tasks, overrides)
+        monday, _ = promo.week_of(today)
+        out.mkdir(parents=True, exist_ok=True)
+        pack = out / f"홍보_{monday.isoformat()}_재료.json"
+        pack.write_text(json.dumps(promo.material(k), ensure_ascii=False, indent=2), encoding="utf-8")
+        made += [pack, _write(out, f"홍보키트_{monday.isoformat()}.html", render.promo_kit(k, today, cfg))]
+        if k["warnings"]:
+            print(f"광고 점검 경고 {len(k['warnings'])}건 — 홍보 키트 맨 위를 확인하세요")
     if args.command in {"monthly", "demo"}:
         year, month = (today.year, today.month) if args.command == "demo" and not args.month else _month(args, today)
         comments = json.loads(Path(args.comments).read_text(encoding="utf-8")) if args.comments else {}

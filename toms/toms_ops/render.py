@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from html import escape as e
 
 from .metrics import default_comment
@@ -13,7 +13,7 @@ from .rules import PRIORITY_LABEL, TODAY, URGENT, WEEK, Task
 from .store import WEEKDAYS, Data, Student
 
 CSS = """
-:root{--navy:#1f2a44;--gold:#b8935a;--bg:#f5f4f0;--card:#fff;--ink:#1c1f26;--sub:#4b5563;
+:root{--navy:#2a6aa3;--gold:#7cc0ea;--bg:#f5f4f0;--card:#fff;--ink:#1c1f26;--sub:#4b5563;
 --muted:#6b7280;--line:#e3e1da;--soft:#f0eee8;--crit:#d03b3b;--warn:#c98a00;--good:#0c8a0c}
 @media (prefers-color-scheme:dark){:root{--bg:#15171c;--card:#1e2128;--ink:#ecebe7;--sub:#c3c6cc;
 --muted:#9aa0aa;--line:#2f333c;--soft:#262a32;--crit:#ef6a6a;--warn:#fab219;--good:#3fbf3f}}
@@ -23,9 +23,9 @@ font-family:Pretendard,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",syst
 .wrap{max-width:980px;margin:0 auto;padding:0 16px 48px}
 header.top{background:var(--navy);color:#fff;padding:22px 0 18px;border-bottom:3px solid var(--gold);margin-bottom:20px}
 header.top .wrap{padding-bottom:0}
-header.top .brand{font-size:13px;letter-spacing:.08em;color:#d9c6a5}
+header.top .brand{font-size:13px;letter-spacing:.08em;color:#dcefff}
 header.top h1{margin:2px 0 0;font-size:24px;font-weight:700}
-header.top .meta{margin-top:4px;font-size:14px;color:#cdd3e0}
+header.top .meta{margin-top:4px;font-size:14px;color:#e3effa}
 h2{font-size:17px;margin:28px 0 10px;padding-left:10px;border-left:4px solid var(--gold)}
 h2 small{font-weight:400;color:var(--muted);font-size:13px;margin-left:6px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
@@ -84,7 +84,9 @@ ul.check input{width:16px;height:16px;margin-right:8px;vertical-align:-2px}
 body{font-size:12.5px}.filters,button.copy,.noprint{display:none!important}
 header.top{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 details>*{display:block}.report{border:0;padding:0;break-after:page}.task.done{opacity:1}}
-@media (max-width:520px){.task dl{grid-template-columns:1fr}.task dt{margin-top:4px}.late{margin-left:0}}
+table.plan td:nth-child(-n+2){white-space:nowrap}
+@media (max-width:520px){.task dl{grid-template-columns:1fr}.task dt{margin-top:4px}.late{margin-left:0}
+table.plan th:nth-child(3),table.plan td:nth-child(3){display:none}}
 """
 
 JS = """
@@ -124,7 +126,7 @@ JS = """
 """
 
 
-def _page(title: str, heading: str, meta: str, body: str, center: str, day: date) -> str:
+def _page(title: str, heading: str, meta: str, body: str, center: str, day: date, foot: str = "") -> str:
     return (
         '<!doctype html><html lang="ko"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -132,7 +134,7 @@ def _page(title: str, heading: str, meta: str, body: str, center: str, day: date
         f'<body data-day="{day.isoformat()}"><header class="top"><div class="wrap">'
         f'<div class="brand">{e(center)}</div><h1>{e(heading)}</h1><div class="meta">{e(meta)}</div>'
         f'</div></header><div class="wrap">{body}'
-        '<div class="foot">탐스는 한 명 한 명을 생각합니다</div></div>'
+        f'<div class="foot">{e(foot)}</div></div>'
         f"<script>{JS}</script></body></html>"
     )
 
@@ -245,8 +247,8 @@ def briefing(
     body += f'<h2>마감 체크리스트</h2><div class="card"><ul class="check">{items}</ul></div>'
 
     return _page(
-        f"탐스 브리핑 {today:%m-%d}", "오늘의 브리핑", f"{_day(today)} · {manager}용",
-        body, cfg["center"]["name"], today,
+        f"{cfg['center']['short']} 브리핑 {today:%m-%d}", "오늘의 브리핑", f"{_day(today)} · {manager}용",
+        body, cfg["center"]["name"], today, cfg["center"].get("slogan", ""),
     )
 
 
@@ -267,7 +269,10 @@ def _won(amount: int) -> str:
     return f"{amount / 10000:,.0f}"
 
 
-def weekly_report(k: dict, tasks: list[Task], churn: list[tuple[int, Student, list[str]]], today: date, cfg: dict) -> str:
+def weekly_report(
+    k: dict, tasks: list[Task], churn: list[tuple[int, Student, list[str]]], today: date, cfg: dict,
+    sources: list[dict] | None = None,
+) -> str:
     owner, manager = cfg["center"]["owner"], cfg["center"]["manager"]
     theirs = [t for t in tasks if t.assignee == owner]
     mine = [t for t in tasks if t.assignee != owner]
@@ -348,10 +353,14 @@ def weekly_report(k: dict, tasks: list[Task], churn: list[tuple[int, Student, li
     ]
     rows = "".join(f"<tr><th>{e(a)}</th><td>{e(b)}</td></tr>" for a, b in facts)
     body += f"<h2>재원·운영 현황</h2><div class='card'><table>{rows}</table></div>"
+    if sources is not None:
+        body += "<h2>문의 경로 <small>최근 90일 · 어디서 온 문의가 등록까지 갔나</small></h2>"
+        body += f"<div class='card'>{_sources_table(sources)}</div>"
 
     return _page(
-        f"탐스 주간 리포트 {today:%m-%d}", "주간 리포트",
+        f"{cfg['center']['short']} 주간 리포트 {today:%m-%d}", "주간 리포트",
         f"{k['start']:%m/%d} ~ {k['end']:%m/%d} · {owner}용", body, cfg["center"]["name"], today,
+        cfg["center"].get("slogan", ""),
     )
 
 
@@ -406,6 +415,101 @@ def monthly_report(reports: list[dict], comments: dict[str, str], cfg: dict, tod
         )
     year, month = (reports[0]["year"], reports[0]["month"]) if reports else (today.year, today.month)
     return _page(
-        f"탐스 월간 독서 리포트 {year}-{month:02d}", "월간 독서 리포트",
+        f"{cfg['center']['short']} 월간 독서 리포트 {year}-{month:02d}", "월간 독서 리포트",
         f"{year}년 {month}월 · 학부모 발송용 · {len(reports)}명", body, cfg["center"]["name"], today,
+        cfg["center"].get("slogan", ""),
+    )
+
+
+# ── 홍보 키트 ────────────────────────────────────────────────────────
+
+def _sources_table(rows: list[dict]) -> str:
+    if not rows:
+        return '<div class="empty">최근 90일 문의 기록이 없습니다.</div>'
+    body = ""
+    for r in rows:
+        rate = f"{r['enrolled'] / r['leads'] * 100:.0f}%" if r["leads"] else "–"
+        body += (
+            f"<tr><td>{e(r['source'])}</td><td class='num'>{r['leads']}</td><td class='num'>{r['tested']}</td>"
+            f"<td class='num'>{r['enrolled']}</td><td class='num'>{rate}</td></tr>"
+        )
+    return (
+        "<table><tr><th>경로</th><th class='num'>문의</th><th class='num'>진단</th>"
+        f"<th class='num'>등록</th><th class='num'>등록률</th></tr>{body}</table>"
+    )
+
+
+def _copy_block(label: str, text: str) -> str:
+    return (
+        f"<details open><summary>{e(label)}</summary><div><pre>{e(text)}</pre>"
+        '<button class="copy" type="button">복사</button></div></details>'
+    )
+
+
+def promo_kit(k: dict, today: date, cfg: dict) -> str:
+    posts, moments, sources = k["posts"], k["moments"], k["sources"]
+    blog_leads = sum(r["leads"] for r in sources if r["source"] == "블로그")
+    all_leads = sum(r["leads"] for r in sources)
+    body = '<div class="tiles">' + "".join([
+        _tile("이번 주 블로그 초안", str(len(posts)), "편", f"최근 30일 올린 글 {k['recent_posts']}편"),
+        _tile("기쁜 순간 메시지", str(len(moments)), "건", "후기·소개 부탁"),
+        _tile("최근 90일 문의", str(all_leads), "건", f"블로그 {blog_leads}건"),
+        _tile("광고 점검 경고", str(len(k["warnings"])), "건", "0건이어야 올립니다"),
+    ]) + "</div>"
+
+    if k["warnings"]:
+        items = "".join(f"<li>{e(w)}</li>" for w in k["warnings"])
+        body += f'<h2>광고 점검 <small>고친 뒤에 올리세요</small></h2><div class="card"><ul>{items}</ul></div>'
+
+    rows = "".join(
+        f"<tr><td>{p.day:%m/%d}({WEEKDAYS[p.day.weekday()]})</td><td>{e(p.kind)}</td>"
+        f"<td>{e(p.keyword)}</td><td>{e(p.title)}</td></tr>"
+        for p in posts
+    )
+    body += (
+        "<h2>이번 주 발행 계획 <small>네이버 블로그에 사람이 직접 올립니다</small></h2>"
+        f"<div class='card'><table class='plan'><tr><th>날짜</th><th>종류</th><th>검색어</th><th>제목</th></tr>{rows}</table></div>"
+    )
+
+    for p in posts:
+        tags = " ".join(f"#{t}" for t in p.hashtags)
+        key = e(f"post|{p.slot}|{p.day.isoformat()}")
+        body += (
+            f'<div class="task p1" data-cat="블로그"><div class="head">'
+            f'<input type="checkbox" data-k="{key}" aria-label="올림">'
+            f'<span class="tag">{p.day:%m/%d} {e(p.kind)}</span><span class="title">{e(p.title)}</span></div>'
+            f"{_copy_block('제목', p.title)}{_copy_block('본문', p.body)}{_copy_block('해시태그', tags)}"
+            f"{_copy_block('카카오톡 채널 소식', p.kakao)}</div>"
+        )
+
+    body += "<h2>기쁜 순간 메시지 <small>오늘의 브리핑에도 같은 일이 뜹니다</small></h2>"
+    body += "".join(_task_html(t, today) for t in moments) or (
+        '<div class="card empty">이번 주는 부탁할 기쁜 순간이 없습니다. 레벨업·칭찬 연락을 상담연락 시트에 적으면 여기에 뜹니다.</div>'
+    )
+
+    body += "<h2>문의 경로 <small>최근 90일</small></h2>"
+    body += f"<div class='card'>{_sources_table(sources)}"
+    if k["missing_source"]:
+        body += f"<p class='empty'>경로가 비어 있는 문의 {k['missing_source']}건 — 문의 시트의 '경로'를 채워야 무엇이 통하는지 알 수 있습니다.</p>"
+    body += "</div>"
+
+    checklist = [
+        "블로그 초안을 읽고 원장님 말투로 고친 뒤 정해진 요일에 올렸다",
+        "사례 글의 '(원장님이 채울 부분)'을 채웠다",
+        "올린 글을 홍보기록 시트에 한 줄씩 적었다 (날짜·채널·제목·링크)",
+        "올린 글 링크를 카카오톡 채널 소식에 붙여 1회 보냈다",
+        "기쁜 순간 메시지를 보내고 상담연락 시트에 후기요청·소개요청으로 적었다",
+        "새 문의마다 '경로'를 적었다",
+    ]
+    items = "".join(
+        f'<li><label><input type="checkbox" data-k="promo{n}">{e(text)}</label></li>'
+        for n, text in enumerate(checklist)
+    )
+    body += f'<h2>이번 주 체크리스트</h2><div class="card"><ul class="check">{items}</ul></div>'
+
+    monday = posts[0].day - timedelta(days=posts[0].day.weekday()) if posts else today
+    return _page(
+        f"{cfg['center']['short']} 홍보 키트 {monday:%m-%d}", "이번 주 홍보 키트",
+        f"{monday:%m/%d} 주간 · 블로그 초안 {len(posts)}편", body, cfg["center"]["name"], today,
+        cfg["center"].get("slogan", ""),
     )

@@ -208,3 +208,75 @@ class CsvExports(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Promo(unittest.TestCase):
+    """홍보 키트: 이름이 새지 않고, 동의한 가정만 사례로 쓰고, 기쁜 순간에 한 번만 부탁한다."""
+
+    @classmethod
+    def setUpClass(cls):
+        from toms_ops import promo
+        cls.promo = promo
+        cls.rows = sample.build(TODAY)
+        cls.data, cls.engine, cls.tasks = run(cls.rows)
+        cls.kit = promo.kit(cls.data, TODAY, CFG, cls.tasks)
+
+    def test_three_posts_on_post_days(self):
+        posts = self.kit["posts"]
+        self.assertEqual([p.day.weekday() for p in posts], CFG["promo"]["plan"]["post_days"])
+        self.assertTrue(all(p.title.startswith("[") and p.keyword in p.title for p in posts))
+        self.assertEqual(len({p.title for p in posts}), 3)
+
+    def test_no_student_name_in_any_promo_text(self):
+        text = "\n".join(p.title + p.body + p.kakao for p in self.kit["posts"])
+        for name in self.data.students:
+            self.assertNotIn(name, text)
+        self.assertEqual(self.kit["warnings"], [])
+
+    def test_only_consented_students_become_stories(self):
+        stories = self.promo.story_candidates(self.data, TODAY, CFG)
+        self.assertTrue(stories)
+        self.assertTrue(all(c["student"].promo_ok for c in stories))
+
+    def test_recently_posted_topics_are_skipped(self):
+        titles = [p.title for p in self.kit["posts"]]
+        self.assertFalse(any("스탬프 20개" in t for t in titles))
+
+    def test_same_week_same_plan(self):
+        again = self.promo.weekly_plan(self.data, TODAY + timedelta(days=2), CFG)
+        self.assertEqual([p.title for p in again], [p.title for p in self.kit["posts"]])
+
+    def test_season_variants_only_in_season(self):
+        self.assertTrue(self.promo.in_season(date(2027, 1, 5), "12-01", "01-20"))
+        self.assertFalse(self.promo.in_season(date(2027, 6, 5), "12-01", "01-20"))
+
+    def test_compliance_catches_hype_and_unlisted_fees(self):
+        warnings = self.promo.check([("글", "성적 향상 100% 보장! 월 27만원")], CFG, ["홍길동"])
+        joined = " ".join(warnings)
+        self.assertIn("100%", joined)
+        self.assertIn("보장", joined)
+        self.assertIn("27만원", joined)
+        self.assertEqual(self.promo.check([("글", "주2회 25만원")], CFG, []), [])
+
+    def test_happy_moment_asks_review_then_referral_once(self):
+        self.assertTrue(has(self.tasks, "M1", "하누리"))  # 레벨업 직후, 후기 부탁 이력 없음
+        hanuri = next(t for t in self.tasks if t.rule == "M1" and t.student == "하누리")
+        self.assertIn("후기", hanuri.title)
+        dodam = next(t for t in self.tasks if t.rule == "M1" and t.student == "곽도담")
+        self.assertIn("소개", dodam.title)  # 후기는 40일 전에 부탁함
+        self.assertFalse(has(self.tasks, "M1", "남보람"))  # 미납 가정에는 부탁하지 않음
+
+    def test_asking_clears_the_moment(self):
+        rows = sample.build(TODAY)
+        rows["contacts"].append({"date": TODAY, "name": "하누리", "kind": "후기요청", "method": "문자", "note": "", "by": "관리자"})
+        self.assertFalse(has(run(rows)[2], "M1", "하누리"))
+
+    def test_lead_sources(self):
+        rows = {r["source"]: r for r in self.kit["sources"]}
+        self.assertEqual(rows["지인 소개"]["enrolled"], 1)
+        self.assertEqual(sum(r["leads"] for r in self.kit["sources"]), len(self.rows["leads"]))
+
+    def test_kit_renders(self):
+        html = render.promo_kit(self.kit, TODAY, CFG)
+        self.assertIn("이번 주 홍보 키트", html)
+        self.assertIn("기쁜 순간", html)

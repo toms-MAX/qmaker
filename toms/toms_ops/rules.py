@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from .metrics import brief_lines, mean, student_stats
-from .store import WEEKDAYS, Data, Issue, Student
+from .store import LEVEL_CHANGE, WEEKDAYS, Data, Issue, Student
 
 URGENT, TODAY, WEEK = 0, 1, 2
 PRIORITY_LABEL = {URGENT: "긴급", TODAY: "오늘", WEEK: "이번 주"}
@@ -201,8 +201,8 @@ class Engine:
             st = self.stats(s)
             quizzes = [r for r in self.data.of("reading", s.name) if r["date"] <= today]
             scored = [r for r in quizzes if r["pct"] is not None]
-            # 레벨안내 기록 = 레벨을 바꾼 날. 그 뒤에 읽은 책만으로 다시 판단한다.
-            changes = [x["date"] for x in self.data.contacts if x["name"] == s.name and x["kind"] == "레벨안내"]
+            # 레벨업·레벨조정 기록 = 레벨을 바꾼 날. 그 뒤에 읽은 책만으로 다시 판단한다.
+            changes = [x["date"] for x in self.data.contacts if x["name"] == s.name and x["kind"] in LEVEL_CHANGE]
             since_change = [r for r in scored if not changes or r["date"] > max(changes)]
 
             if s.level is not None:
@@ -221,7 +221,7 @@ class Engine:
                             "levelup", name=s.name, count=len(recent), avg=f"{avg:.0f}",
                             level=f"{s.level:.1f}", new_level=f"{new_level:.1f}",
                         ),
-                        done_when="현재레벨 수정 + 상담연락 시트에 구분=레벨안내로 기록",
+                        done_when="현재레벨 수정 + 상담연락 시트에 구분=레벨업으로 기록",
                     )
 
             low = scored[-c["escalate_books"]:]
@@ -248,7 +248,7 @@ class Engine:
                         "혼내지 않고 '정확하게 읽는 연습'이라고 설명합니다.",
                         recent[-1]["date"], 5,
                         message=self.msg("leveldown", name=s.name, avg=f"{avg:.0f}"),
-                        done_when="현재레벨 수정 + 상담연락 시트에 구분=레벨안내로 기록",
+                        done_when="현재레벨 수정 + 상담연락 시트에 구분=레벨조정으로 기록",
                     )
 
             settled = s.enrolled and (today - s.enrolled).days >= 14
@@ -562,13 +562,52 @@ class Engine:
                 brief=self.brief(s),
             )
 
+    # ── 홍보: 기쁜 순간에 후기·소개를 한 번만 부탁 ──────────────────
+
+    def moments(self):
+        promo = self.cfg.get("promo")
+        if not promo:
+            return
+        m, brand, today = promo["moments"], promo["brand"], self.today
+        url = brand.get("place_review_url")
+        review_link = f"이 링크({url})에서" if url else f"네이버 지도에서 '{brand['short']}'를 검색해"
+        for s in self.data.active_students():
+            mine = [c for c in self.data.contacts if c["name"] == s.name]
+            good = [c for c in mine if c["kind"] in {"레벨업", "칭찬"} and 0 <= (today - c["date"]).days <= m["window_days"]]
+            if not good:
+                continue
+            moment = max(good, key=lambda c: c["date"])
+            asks = [c for c in mine if c["kind"] in {"후기요청", "소개요청"}]
+            if any(c["date"] >= moment["date"] for c in asks):
+                continue  # 이번 기쁜 순간에는 이미 부탁했다
+            if any(p["name"] == s.name and not p["paid"] and p["due"] < today for p in self.data.payments):
+                continue  # 미납이 있는 가정에는 부탁하지 않는다
+            reviews = [c["date"] for c in asks if c["kind"] == "후기요청"]
+            refs = [c["date"] for c in asks if c["kind"] == "소개요청"]
+            if not reviews:
+                ask, key = "후기", "review_ask"
+            elif (today - max(reviews)).days >= m["referral_after_review_days"] and (
+                not refs or (today - max(refs)).days >= m["referral_gap_days"]
+            ):
+                ask, key = "소개", "referral_ask"
+            else:
+                continue
+            self.add(
+                "M1", "홍보", TODAY, self.manager, s.name, f"기쁜 순간 — {ask} 부탁",
+                f"{moment['date']:%m/%d} {moment['kind']} 연락 직후 (지금이 부탁하기 가장 좋은 때)",
+                "축하 연락에 이어 부담 없이 한 번만 부탁합니다. 답이 없어도 다시 묻지 않습니다.",
+                moment["date"], 3,
+                message=self.msg(key, name=s.name, review_link=review_link, channel=brand.get("kakao_channel", "")),
+                done_when=f"상담연락 시트에 구분={ask}요청으로 기록",
+            )
+
     # ── 실행 ─────────────────────────────────────────────────────────
 
     def run(self) -> list[Task]:
         self.tasks = []
         for step in (
             self.missing_attendance, self.attendance, self.reading, self.payments,
-            self.consults, self.leads, self.transition, self.churn,
+            self.consults, self.leads, self.transition, self.churn, self.moments,
         ):
             step()
         return self._dedupe()
@@ -611,7 +650,7 @@ def todays_roster(data: Data, tasks: list[Task], today: date) -> list[tuple[str,
     short = {
         "R1": "레벨업 대상", "R2": "레벨 조정", "R3": "독해 부진", "R4": "책 고르기 도움",
         "R5": "SR 진단", "G1": "축하", "A1": "결석 후 첫 등원", "A2": "결석 후 첫 등원",
-        "A4": "보강 예약 확인", "C2": "신입",
+        "A4": "보강 예약 확인", "C2": "신입", "M1": "후기·소개 부탁",
     }
     for t in tasks:
         if t.rule in short and short[t.rule] not in notes[t.student]:

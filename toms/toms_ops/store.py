@@ -32,6 +32,7 @@ SCHEMA: dict[str, dict] = {
             "bill_day": ["결제일", "납부일(매월)", "결제일(매월)"],
             "fee": ["원비", "교습비", "수강료"],
             "memo": ["메모", "비고", "특이사항"],
+            "promo_ok": ["홍보동의", "홍보 동의", "사례동의"],
         },
         "required": ["name"],
     },
@@ -91,6 +92,16 @@ SCHEMA: dict[str, dict] = {
         },
         "required": ["date", "name"],
     },
+    "posts": {
+        "sheet": "홍보기록",
+        "fields": {
+            "date": ["올린날", "날짜", "게시일"],
+            "channel": ["채널", "매체"],
+            "title": ["제목", "글제목"],
+            "url": ["링크", "주소", "URL"],
+        },
+        "required": ["date", "title"],
+    },
     "leads": {
         "sheet": "문의",
         "fields": {
@@ -113,9 +124,11 @@ ACTIVE = "재원"
 PRESENT = {"출석", "지각", "보강"}
 CONTACT_KINDS = [
     "정기상담", "결석연락", "수납연락", "해피콜", "전환상담",
-    "레벨안내", "칭찬", "클레임", "기타",
+    "레벨업", "레벨조정", "레벨안내", "칭찬", "후기요청", "소개요청", "클레임", "기타",
 ]
 LEAD_STATES = ["신규문의", "회신완료", "진단예약", "진단완료", "등록", "종료"]
+LEAD_SOURCES = ["블로그", "네이버 지도", "카카오 채널", "재원생 소개", "지인 소개", "간판", "전단지", "당근", "기타"]
+LEVEL_CHANGE = {"레벨업", "레벨조정", "레벨안내"}
 
 
 @dataclass
@@ -133,6 +146,7 @@ class Student:
     bill_day: int | None = None
     fee: int = 0
     memo: str = ""
+    promo_ok: bool = False
 
     @property
     def active(self) -> bool:
@@ -161,6 +175,7 @@ class Data:
     payments: list[dict] = field(default_factory=list)
     contacts: list[dict] = field(default_factory=list)
     leads: list[dict] = field(default_factory=list)
+    posts: list[dict] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
 
     def active_students(self) -> list[Student]:
@@ -341,6 +356,7 @@ def load(source: str | Path, columns: Path | None = None) -> Data:
             bill_day=int(bill_day) if bill_day and 1 <= bill_day <= 31 else None,
             fee=int(parse_num(r.get("fee")) or 0),
             memo=_text(r.get("memo")),
+            promo_ok=_text(r.get("promo_ok")).upper() in {"Y", "O", "예", "동의", "TRUE"},
         )
 
     def known(table: str, n: int, name: str) -> bool:
@@ -412,12 +428,23 @@ def load(source: str | Path, columns: Path | None = None) -> Data:
             "last_contact": parse_date(r.get("last_contact")), "memo": _text(r.get("memo")),
         })
 
+    for n, r in _rows(tables, "posts", issues):
+        d = dated("posts", n, r["date"], "올린날")
+        if d:
+            data.posts.append({
+                "date": d, "channel": _text(r.get("channel")) or "블로그",
+                "title": _text(r["title"]), "url": _text(r.get("url")),
+            })
+
     return data
 
 
 def load_config(config_dir: str | Path) -> tuple[dict, dict]:
-    """(규칙, 문자 템플릿)"""
+    """(규칙, 문자 템플릿). promo.toml이 있으면 규칙의 'promo'로 붙인다."""
     config_dir = Path(config_dir)
     rules = tomllib.loads((config_dir / "rules.toml").read_text(encoding="utf-8"))
     templates = tomllib.loads((config_dir / "templates.toml").read_text(encoding="utf-8"))
+    promo = config_dir / "promo.toml"
+    if promo.exists():
+        rules["promo"] = tomllib.loads(promo.read_text(encoding="utf-8"))
     return rules, templates
